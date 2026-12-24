@@ -25,6 +25,21 @@ def get_batch(data, batch_size, block_size, device="cpu", generator=None):
     y = data[positions + 1].to(device)
     return x, y
 
+def rotary_tables(block_size, head_dim, base=10000.0):
+    """cos/sin of the angle position * frequency for each pair of head dimensions (RoPE)."""
+    inv_freq = 1.0 / (base ** (torch.arange(0, head_dim, 2).float() / head_dim))
+    angles = torch.outer(torch.arange(block_size).float(), inv_freq)   # (T, head_dim / 2)
+    return angles.cos(), angles.sin()
+
+
+def apply_rotary(x, cos, sin):
+    """Rotate each (even, odd) pair of x by its position's angle. x: (B, H, T, head_dim)."""
+    length = x.shape[-2]
+    cos, sin = cos[:length], sin[:length]
+    x1, x2 = x[..., 0::2], x[..., 1::2]
+    return torch.stack((x1 * cos - x2 * sin, x1 * sin + x2 * cos), dim=-1).flatten(-2)
+
+
 
 class CausalSelfAttention(nn.Module):
     def __init__(self, config):
@@ -43,6 +58,11 @@ class CausalSelfAttention(nn.Module):
             .view(1, 1, config.block_size, config.block_size),
             persistent=False,
         )
+        self.rope = config.rope
+        if self.rope:
+            cos, sin = rotary_tables(config.block_size, self.head_dim)
+            self.register_buffer("rope_cos", cos, persistent=False)
+            self.register_buffer("rope_sin", sin, persistent=False)
 
     def forward(self, x):
         """Masked multi-head attention."""
@@ -53,6 +73,9 @@ class CausalSelfAttention(nn.Module):
                    .transpose(1, 2) for a in (q, k, v)]
         # True means the query may attend to the key position.
         mask = self.causal_mask[:, :, :length, :length]
+        if self.rope:   # encode positions by rotating queries and keys
+            q = apply_rotary(q, self.rope_cos, self.rope_sin)
+            k = apply_rotary(k, self.rope_cos, self.rope_sin)
         # Copy your implementation of 2a from model.py or implement an alternative.
         scores = q @ k.transpose(-2, -1) / math.sqrt(self.head_dim)
         scores = scores.masked_fill(~mask, float("-inf"))
@@ -96,7 +119,8 @@ class GPT(nn.Module):
         super().__init__()
         self.config = config
         self.wte = nn.Embedding(config.vocab_size, config.n_embd)
-        self.wpe = nn.Embedding(config.block_size, config.n_embd)
+        # RoPE puts positions inside attention, so the learned position table is not needed.
+        self.wpe = None if config.rope else nn.Embedding(config.block_size, config.n_embd)
         self.drop = nn.Dropout(config.dropout)
         self.blocks = nn.ModuleList([Block(config) for _ in range(config.n_layer)])
         # pre-norm 은 마지막 block 출력 un normalized -> add final LayerNorm
@@ -121,11 +145,12 @@ class GPT(nn.Module):
 
     def forward(self, idx):
         """Predict next-token logits of shape (B, T, V), where V=512."""
-        positions = torch.arange(idx.shape[1], device=idx.device)
         token_embeddings = self.wte(idx)
-        position_embeddings = self.wpe(positions)
         # Copy your implementation of 2c from model.py or implement an alternative.
-        x = self.drop(token_embeddings + position_embeddings)
+        if self.wpe is not None:
+            positions = torch.arange(idx.shape[1], device=idx.device)
+            token_embeddings = token_embeddings + self.wpe(positions)
+        x = self.drop(token_embeddings)
         for block in self.blocks:
             x = block(x)
         return self.lm_head(self.ln_f(x))
@@ -193,7 +218,7 @@ def generate(model, idx, max_new_tokens, temperature=0.0, top_k=None, generator=
 def orthogonalize(G, steps=5, eps=1e-7):
     """Approximate U V^T of G = U S V^T with a quintic Newton-Schulz iteration."""
     a, b, c = 3.4445, -4.7750, 2.0315
-    X = G / (G.norm() + eps)               # scale so every singular value is at most 1
+    X = G / (G.norm() + eps)               # scale 
     transposed = X.shape[0] > X.shape[1]
     if transposed:                         # iterate on the smaller Gram matrix
         X = X.T

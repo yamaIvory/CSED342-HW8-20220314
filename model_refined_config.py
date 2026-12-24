@@ -10,3 +10,4 @@ class GPTConfig:
     n_head: int = 8
     n_embd: int = 256
     dropout: float = 0.0
+    rope: bool = True        # rotary position embedding instead of learned positions
