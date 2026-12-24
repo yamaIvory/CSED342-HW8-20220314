@@ -12,3 +12,4 @@ class GPTConfig:
     dropout: float = 0.0
     rope: bool = True        # rotary position embedding instead of learned positions
     qk_norm: bool = True 
+    attn_gate: bool = True   # per-head sigmoid gate on the attention output

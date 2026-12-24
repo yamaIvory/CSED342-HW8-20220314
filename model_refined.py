@@ -60,6 +60,7 @@ class CausalSelfAttention(nn.Module):
         )
         self.rope = config.rope
         self.qk_norm = config.qk_norm
+        self.gate = nn.Linear(config.n_embd, config.n_head) if config.attn_gate else None
         if self.rope:
             cos, sin = rotary_tables(config.block_size, self.head_dim)
             self.register_buffer("rope_cos", cos, persistent=False)
@@ -86,6 +87,8 @@ class CausalSelfAttention(nn.Module):
         weights = F.softmax(scores, dim=-1)
         weights = self.attn_dropout(weights)
         out = weights @ v
+        if self.gate is not None:   # (B, T, H) -> (B, H, T, 1); 2*sigmoid(0) = 1 at init
+            out = out * (2 * torch.sigmoid(self.gate(x))).transpose(1, 2).unsqueeze(-1)
         out = out.transpose(1, 2).reshape(batch_size, length, embedding_size)
         return self.resid_dropout(self.c_proj(out))
 
