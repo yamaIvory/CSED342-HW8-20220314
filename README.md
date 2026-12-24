@@ -131,10 +131,17 @@ python evaluate.py --module model_refined --checkpoint runs/refinement/best.pt -
 
 Keep the optional model within 5M parameters and use the same dataset and evaluation procedure, including the fixed BPE tokenizer with vocabulary size 512 and context length 128. If you attempt Problem 3, briefly explain each method you tried, why you chose it, and what the results show. Compare measured validation PPL and parameter counts with the baseline model (Problem 2), and cite any resources used. Optional results do not replace the required result table.
 
-| Method / change (optional) | Validation PPL ↓ | Parameters |
+| Method / change (optional)             | Validation PPL ↓ | Parameters |
 | :--- | ---: | ---: |
-| Baseline (Problem 2) | [TODO] | [TODO] |
-| Your experiment | [TODO] | [TODO] |
+| Baseline (Problem 2)                               | 8.18 | 4902400 |
+| Pre-norm + AdamW lr 2e-3 + Muon + dropout 0 + RoPE | 4.97 | 4870144 |
+| + QK-norm                                          | 4.71 | 4870144 |
+
+reproduction:
+```
+python train.py --module model_refined --config configs/refined.json --out runs/refinement_qknorm --threads 4
+python evaluate.py --module model_refined --checkpoint runs/refinement_qknorm/best.pt --split val
+```
 
 Add rows as needed if you attempt this problem; otherwise, you may omit this table. Make a separate, meaningful commit for each improvement or experiment, and push your changes to GitHub as you work.
 
