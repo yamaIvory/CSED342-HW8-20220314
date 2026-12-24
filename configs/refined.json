@@ -9,6 +9,7 @@
     "min_lr_ratio": 0.1,
     "eval_interval": 100,
     "eval_batch_size": 16,
-    "seed": 2026
+    "seed": 2026,
+    "muon_lr": 0.02
   }
 }

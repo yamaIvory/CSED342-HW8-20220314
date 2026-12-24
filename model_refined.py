@@ -186,3 +186,70 @@ def generate(model, idx, max_new_tokens, temperature=0.0, top_k=None, generator=
         return idx
     finally:
         model.train(was_training)
+        
+# ---------------------------------------------------------------------------
+# Muon optimizer for the hidden weight matrices 
+# ---------------------------------------------------------------------------
+def orthogonalize(G, steps=5, eps=1e-7):
+    """Approximate U V^T of G = U S V^T with a quintic Newton-Schulz iteration."""
+    a, b, c = 3.4445, -4.7750, 2.0315
+    X = G / (G.norm() + eps)               # scale so every singular value is at most 1
+    transposed = X.shape[0] > X.shape[1]
+    if transposed:                         # iterate on the smaller Gram matrix
+        X = X.T
+    for _ in range(steps):
+        A = X @ X.T
+        X = a * X + (b * A + c * A @ A) @ X
+    return X.T if transposed else X
+
+
+class Muon(torch.optim.Optimizer):
+    """SGD with Nesterov momentum whose update matrix is orthogonalized."""
+
+    def __init__(self, params, lr=0.02, momentum=0.95, ns_steps=5):
+        super().__init__(params, dict(lr=lr, momentum=momentum, ns_steps=ns_steps))
+
+    @torch.no_grad()
+    def step(self):
+        for group in self.param_groups:
+            for p in group["params"]:
+                if p.grad is None:
+                    continue
+                state = self.state[p]
+                if "momentum_buffer" not in state:
+                    state["momentum_buffer"] = torch.zeros_like(p)
+                buf = state["momentum_buffer"]
+                buf.mul_(group["momentum"]).add_(p.grad)          # M <- mu M + G
+                update = p.grad.add(buf, alpha=group["momentum"])  # Nesterov: G + mu M
+                update = orthogonalize(update, group["ns_steps"])  # O ~ U V^T
+                update *= max(1.0, p.shape[0] / p.shape[1]) ** 0.5  # same RMS for tall matrices
+                p.add_(update, alpha=-group["lr"])                 # W <- W - lr O
+
+
+class CombinedOptimizer:
+    """Lets train.py treat Muon + AdamW as one optimizer (lr schedule, zero_grad, step)."""
+
+    def __init__(self, optimizers):
+        self.optimizers = optimizers
+        self.param_groups = [g for opt in optimizers for g in opt.param_groups]
+
+    def zero_grad(self, set_to_none=True):
+        for opt in self.optimizers:
+            opt.zero_grad(set_to_none=set_to_none)
+
+    def step(self):
+        for opt in self.optimizers:
+            opt.step()
+
+
+def configure_optimizer(model, settings):
+    """Hook called by train.py: Muon for 2-D weights inside the blocks, AdamW for the rest."""
+    hidden = [p for name, p in model.named_parameters() if name.startswith("blocks.") and p.ndim == 2]
+    hidden_ids = {id(p) for p in hidden}
+    rest = [p for p in model.parameters() if id(p) not in hidden_ids]   # wte (= lm_head), wpe, LayerNorm, biases
+    adamw = torch.optim.AdamW(
+        [{"params": [p for p in rest if p.ndim >= 2], "weight_decay": settings["weight_decay"]},
+         {"params": [p for p in rest if p.ndim < 2], "weight_decay": 0.0}],
+        lr=settings["learning_rate"], betas=(0.9, 0.95))
+    muon = Muon(hidden, lr=settings.get("muon_lr", 0.02), momentum=settings.get("muon_momentum", 0.95))
+    return CombinedOptimizer([muon, adamw])
