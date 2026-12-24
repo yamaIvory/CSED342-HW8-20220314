@@ -59,6 +59,7 @@ class CausalSelfAttention(nn.Module):
             persistent=False,
         )
         self.rope = config.rope
+        self.qk_norm = config.qk_norm
         if self.rope:
             cos, sin = rotary_tables(config.block_size, self.head_dim)
             self.register_buffer("rope_cos", cos, persistent=False)
@@ -76,6 +77,9 @@ class CausalSelfAttention(nn.Module):
         if self.rope:   # encode positions by rotating queries and keys
             q = apply_rotary(q, self.rope_cos, self.rope_sin)
             k = apply_rotary(k, self.rope_cos, self.rope_sin)
+        if self.qk_norm:   # every q and k gets RMS 1, so |q . k| / sqrt(head_dim) <= sqrt(head_dim)
+            q = F.rms_norm(q, (self.head_dim,))
+            k = F.rms_norm(k, (self.head_dim,))
         # Copy your implementation of 2a from model.py or implement an alternative.
         scores = q @ k.transpose(-2, -1) / math.sqrt(self.head_dim)
         scores = scores.masked_fill(~mask, float("-inf"))

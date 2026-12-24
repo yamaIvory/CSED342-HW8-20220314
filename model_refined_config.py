@@ -11,3 +11,4 @@ class GPTConfig:
     n_embd: int = 256
     dropout: float = 0.0
     rope: bool = True        # rotary position embedding instead of learned positions
+    qk_norm: bool = True 
