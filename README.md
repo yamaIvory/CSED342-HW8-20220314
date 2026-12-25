@@ -136,11 +136,12 @@ Keep the optional model within 5M parameters and use the same dataset and evalua
 | Baseline (Problem 2)                               | 8.18 | 4902400 |
 | Pre-norm + AdamW lr 2e-3 + Muon + dropout 0 + RoPE | 4.97 | 4870144 |
 | + QK-norm                                          | 4.71 | 4870144 |
+| + Gated attention                                  | 4.64 | 4882480 |
 
 reproduction:
 ```
-python train.py --module model_refined --config configs/refined.json --out runs/refinement_qknorm --threads 4
-python evaluate.py --module model_refined --checkpoint runs/refinement_qknorm/best.pt --split val
+python train.py --module model_refined --config configs/refined.json --out runs/refinement_gate --threads 4
+python evaluate.py --module model_refined --checkpoint runs/refinement_gate/best.pt --split val
 ```
 
 Add rows as needed if you attempt this problem; otherwise, you may omit this table. Make a separate, meaningful commit for each improvement or experiment, and push your changes to GitHub as you work.
